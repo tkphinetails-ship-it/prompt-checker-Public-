@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AIフレンドリー プロンプトチェッカー</title>
+  <style>
+    body { font-family: sans-serif; background-color: #f4f7f6; padding: 15px; color: #333; margin: 0; }
+    .box { max-width: 600px; margin: 0 auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
+    h1 { font-size: 15pt; color: #2c3e50; border-left: 5px solid #16a085; padding-left: 10px; margin-top: 0; }
+    p.desc { font-size: 9.5pt; color: #666; margin-top: -5px; }
+    textarea { width: 100%; height: 100px; padding: 12px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; font-size: 11pt; resize: none; }
+    .btn-group { display: flex; gap: 10px; margin-top: 10px; }
+    button { flex: 1; color: white; border: none; padding: 12px; font-size: 11pt; border-radius: 6px; cursor: pointer; font-weight: bold; }
+    .btn-main { background-color: #16a085; }
+    .btn-clean { background-color: #e67e22; display: none; }
+    .score-box { background-color: #edf2f7; padding: 15px; border-radius: 8px; margin-top: 15px; text-align: center; display: none; }
+    .score-num { font-size: 24pt; font-weight: bold; color: #2b6cb0; }
+    .alert { background-color: #fdebd0; border-left: 4px solid #e67e22; padding: 10px; margin-top: 15px; font-size: 10pt; display: none; border-radius: 4px; }
+    .toast { background-color: #2d3748; color: white; padding: 10px 20px; border-radius: 4px; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: none; font-size: 10pt; z-index: 999; }
+    table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 9.5pt; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    th { background-color: #f2f2f2; }
+    .highlight { background-color: #fadbd8; color: #c0392b; font-weight: bold; }
+    .zwj { color: #2980b9; font-weight: bold; }
+    .safe { color: #27ae60; }
+    .footer { text-align: center; font-size: 8.5pt; color: #aaa; margin-top: 20px; }
+  </style>
+</head>
+<body>
+<div class="box">
+  <h1>AIフレンドリー プロンプトチェッカー</h1>
+  <p class="desc">プロンプトや絵文字を貼り付けて「検査」を押してな。見えへんノイズを全部あぶり出すで。</p>
+  <textarea id="inp" placeholder="ここにプロンプトや絵文字を貼り付けてな..."></textarea>
+  <div class="btn-group">
+    <button class="btn-main" onclick="chk()">🔍 構成を検査する</button>
+    <button id="cleanBtn" class="btn-clean" onclick="cleanText()">🧹 ノイズ除去してコピー</button>
+  </div>
+  <div id="scoreBox" class="score-box">
+    <div style="font-size:10pt; color:#4a5568;">AIフレンドリースコア</div>
+    <div class="score-num"><span id="scoreVal">100</span> / 100点</div>
+    <div id="scoreComment" style="font-size:10pt; color:#4a5568; margin-top:5px;"></div>
+  </div>
+  <div id="alt" class="alert"></div>
+  <table id="tbl" style="display:none;">
+    <thead><tr><th>位置</th><th>文字</th><th>コード (Hex)</th><th>判定</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div class="footer">Unicode・絵文字 構成解析ツール｜Claude × Gemini 合作</div>
+</div>
+<div id="toast" class="toast">✅ クリップボードにコピーしたで！</div>
+<script>
+let lastCleanedText = "";
+function chk() {
+  const txt = document.getElementById('inp').value;
+  const alt = document.getElementById('alt');
+  const tbl = document.getElementById('tbl');
+  const scoreBox = document.getElementById('scoreBox');
+  const scoreVal = document.getElementById('scoreVal');
+  const scoreComment = document.getElementById('scoreComment');
+  const cleanBtn = document.getElementById('cleanBtn');
+  const tbody = tbl.querySelector('tbody');
+  tbody.innerHTML = ''; alt.style.display = 'none'; tbl.style.display = 'none'; scoreBox.style.display = 'none'; cleanBtn.style.display = 'none';
+  if (!txt) return;
+  tbl.style.display = 'table'; scoreBox.style.display = 'block';
+  const arr = Array.from(txt);
+  let vsCount = 0, zwjCount = 0, score = 100;
+  arr.forEach((ch, idx) => {
+    const cp = ch.codePointAt(0);
+    const hex = 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
+    let desc = "<span class='safe'>✅ 安全</span>", display = ch;
+    if (cp === 0xFE0F) {
+      desc = "<span class='highlight'>⚠️ バリエーションセレクタ VS16（トークンノイズ）</span>";
+      display = '（見えない文字）'; vsCount++; score -= 10;
+    } else if (cp === 0x200D) {
+      desc = "<span class='zwj'>🔗 ゼロ幅接合子 ZWJ（結合ノイズ）</span>";
+      display = '（見えない文字）'; zwjCount++; score -= 2;
+    } else if (cp >= 0x1F000) {
+      desc = "<span style='color:#8e44ad; font-weight:bold;'>🎨 絵文字（通常）</span>";
+    }
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${idx+1}</td><td style="font-size:13pt;text-align:center;">${display}</td><td style="font-family:monospace;font-weight:bold;">${hex}</td><td>${desc}</td>`;
+    tbody.appendChild(row);
+  });
+  score = Math.max(0, score);
+  scoreVal.innerText = score;
+  if (score === 100) {
+    scoreComment.innerText = "✨ 完璧！AIが最もスムーズに解釈できるプロンプトや。";
+  } else if (score >= 70) {
+    scoreComment.innerText = "👍 概ね良好やけど少しノイズがあるな。除去を推奨するで。";
+    cleanBtn.style.display = 'block';
+  } else {
+    scoreComment.innerText = "⚠️ ノイズ多め。AIのAttentionが散るリスクあり。毒抜きしてな。";
+    cleanBtn.style.display = 'block';
+  }
+  if (vsCount > 0 || zwjCount > 0) {
+    let msg = '⚠️ 乖離検知：';
+    if (vsCount > 0) msg += `<strong>バリエーションセレクタ（VS16）${vsCount}個</strong>`;
+    if (vsCount > 0 && zwjCount > 0) msg += '、';
+    if (zwjCount > 0) msg += `<strong>ゼロ幅接合子（ZWJ）${zwjCount}個</strong>`;
+    msg += ' が見つかったで。プロンプトのノイズになるリスクありや。';
+    alt.style.display = 'block'; alt.innerHTML = msg;
+  }
+  lastCleanedText = txt.replace(/\uFE0F/g, '');
+}
+function cleanText() {
+  if (!lastCleanedText) return;
+  const doClean = () => {
+    const toast = document.getElementById('toast');
+    toast.style.display = 'block';
+    setTimeout(() => { toast.style.display = 'none'; }, 2500);
+    document.getElementById('inp').value = lastCleanedText;
+    chk();
+  };
+  navigator.clipboard.writeText(lastCleanedText).then(doClean).catch(() => {
+    const ta = document.createElement('textarea');
+    ta.value = lastCleanedText; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); document.body.removeChild(ta); doClean();
+  });
+}
+</script>
+</body>
+</html>
